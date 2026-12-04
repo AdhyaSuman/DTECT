@@ -15,6 +15,7 @@ DATA_DIR = os.path.join(REPO_ROOT, 'data')
 
 # Import functions from the backend
 from backend.inference.process_beta import (
+    find_beta_file,
     load_beta_matrix,
     get_top_words_over_time,
     load_time_labels
@@ -81,13 +82,13 @@ def list_datasets(data_dir):
 with st.sidebar.expander("Select Dataset & Topic Model", expanded=True):
     datasets = list_datasets(DATA_DIR)
     selected_dataset = st.selectbox("Dataset", datasets, help="Choose an available dataset.")
-    # Only offer models that have been trained for this dataset (i.e. have a beta.npy)
+    # Only offer models that have been trained for this dataset (i.e. have a beta.npy or beta.npz)
     trained_models = [
         m for m in AVAILABLE_MODELS
-        if os.path.isfile(os.path.join(DATA_DIR, selected_dataset, m, "beta.npy"))
+        if find_beta_file(os.path.join(DATA_DIR, selected_dataset, m))
     ]
     if not trained_models:
-        st.error(f"No trained model (beta.npy) found for dataset '{selected_dataset}'.")
+        st.error(f"No trained model (beta.npy / beta.npz) found for dataset '{selected_dataset}'.")
         st.stop()
     selected_model = st.selectbox("Model", trained_models, help="Select topic model architecture.")
 
@@ -119,7 +120,7 @@ length_stats_path = os.path.join(dataset_path, "processed/length_stats.json")
 lemma_map_path = os.path.join(dataset_path, "processed/lemma_to_forms.json")
 docs_path = os.path.join(dataset_path, "docs.jsonl")
 index_path = os.path.join(dataset_path, "inverted_index.json")
-beta_path = os.path.join(model_path, "beta.npy")
+beta_path = find_beta_file(model_path)
 label_cache_path = os.path.join(model_path, "topic_label_cache.json")
 
 
