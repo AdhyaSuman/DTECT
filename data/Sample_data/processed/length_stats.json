@@ -1,7 +1,9 @@
 {
-    "avg_len": 44.2,
-    "std_len": 9.357350052231668,
-    "max_len": 58,
-    "min_len": 29,
-    "num_docs": 10
+    "avg_len": 9.0,
+    "std_len": 2.0976176963403033,
+    "max_len": 13,
+    "min_len": 6,
+    "num_docs": 10,
+    "unit": "words",
+    "source": "raw document text (docs.jsonl), as sent to the LLM"
 }

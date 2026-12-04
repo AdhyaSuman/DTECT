@@ -12,6 +12,8 @@ from langchain.chains import ConversationChain
 import os
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
+from backend.llm_utils.token_utils import count_llm_input_tokens, get_input_token_budget
+
 
 # --- MMR Utilities ---
 def build_mmr_index(docs):
@@ -68,16 +70,39 @@ def get_mmr_sample(model, index, embeddings, documents, query, k=15, lambda_mult
         return [documents[i] for i in selected]
 
 
+# --- Token budget ---
+def select_docs_within_budget(mmr_docs, prompt_template, variables, llm, model_name=None, provider=None):
+    """Keep MMR-selected documents, in MMR order, while the rendered prompt stays within the
+    model's input-token budget (token_utils.get_input_token_budget). Stops at the first
+    document that would exceed it. Without model_name, all documents are kept.
+
+    Returns (kept_docs, info) with info = {"budget", "prompt_tokens", "count_method"}.
+    """
+    if not model_name:
+        return mmr_docs, {"budget": None, "prompt_tokens": None, "count_method": None}
+    budget = get_input_token_budget(model_name, provider)
+    # Prompt template without documents
+    total, method = count_llm_input_tokens(
+        prompt_template.format_messages(**variables, context_texts="")[0].content, llm, provider)
+    kept = []
+    for doc in mmr_docs:
+        # each document is added as "- <text>" plus a newline separator
+        n, method = count_llm_input_tokens(f"- {doc.page_content}\n", llm, provider)
+        if total + n > budget:
+            break
+        kept.append(doc)
+        total += n
+    return kept, {"budget": budget, "prompt_tokens": total, "count_method": method}
+
+
 # --- Summarization ---
-def summarize_docs(word, timestamp, docs, llm, k):
+def summarize_docs(word, timestamp, docs, llm, k, model_name=None, provider=None):
     if not docs:
         return "No documents available for this word at this time.", [], 0
 
     try:
         model, index, embeddings, documents = build_mmr_index(docs)
         mmr_docs = get_mmr_sample(model, index, embeddings, documents, query=word, k=k)
-
-        context_texts = "\n".join(f"- {doc.page_content}" for doc in mmr_docs)
 
         prompt_template = ChatPromptTemplate.from_template(
             "Given the following documents from {timestamp} containing the word '{word}', "
@@ -87,13 +112,15 @@ def summarize_docs(word, timestamp, docs, llm, k):
             "Return no more than 5–7 bullets.\n\n"
             "{context_texts}\n\nSummary:"
         )
+        variables = {"word": word, "timestamp": timestamp}
+        mmr_docs, _ = select_docs_within_budget(mmr_docs, prompt_template, variables, llm, model_name, provider)
+        if not mmr_docs:
+            return "[The selected documents exceed the model's input limit.]", []
+
+        context_texts = "\n".join(f"- {doc.page_content}" for doc in mmr_docs)
 
         chain = prompt_template | llm
-        summary = chain.invoke({
-            "word": word,
-            "timestamp": timestamp,
-            "context_texts": context_texts
-        }).content.strip()
+        summary = chain.invoke({**variables, "context_texts": context_texts}).text().strip()
 
         return summary, mmr_docs
 
@@ -101,7 +128,7 @@ def summarize_docs(word, timestamp, docs, llm, k):
         return f"[Error summarizing: {e}]", [], 0
 
 
-def summarize_multiword_docs(words, timestamp, docs, llm, k):
+def summarize_multiword_docs(words, timestamp, docs, llm, k, model_name=None, provider=None):
     if not docs:
         return "No common documents available for these words at this time.", []
 
@@ -109,8 +136,6 @@ def summarize_multiword_docs(words, timestamp, docs, llm, k):
         model, index, embeddings, documents = build_mmr_index(docs)
         query = " ".join(words)
         mmr_docs = get_mmr_sample(model, index, embeddings, documents, query=query, k=k)
-
-        context_texts = "\n".join(f"- {doc.page_content}" for doc in mmr_docs)
 
         prompt_template = ChatPromptTemplate.from_template(
             "Given the following documents from {timestamp} that all mention the words: '{word_list}', "
@@ -121,13 +146,15 @@ def summarize_multiword_docs(words, timestamp, docs, llm, k):
             "{context_texts}\n\n"
             "Concise Thematic Summary:"
         )
+        variables = {"word_list": ", ".join(words), "timestamp": timestamp}
+        mmr_docs, _ = select_docs_within_budget(mmr_docs, prompt_template, variables, llm, model_name, provider)
+        if not mmr_docs:
+            return "[The selected documents exceed the model's input limit.]", []
+
+        context_texts = "\n".join(f"- {doc.page_content}" for doc in mmr_docs)
 
         chain = prompt_template | llm
-        summary = chain.invoke({
-            "word_list": ", ".join(words),
-            "timestamp": timestamp,
-            "context_texts": context_texts
-        }).content.strip()
+        summary = chain.invoke({**variables, "context_texts": context_texts}).text().strip()
 
         return summary, mmr_docs
 

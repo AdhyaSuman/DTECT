@@ -15,22 +15,59 @@ def deduplicate_docs(collected_docs):
             unique_docs.append(doc)
     return unique_docs
 
+LENGTH_STATS_UNIT = "words"
+LENGTH_STATS_SOURCE = "raw document text (docs.jsonl), as sent to the LLM"
+
+
+def compute_length_stats(texts):
+    """Length statistics in words (whitespace tokens) of raw document texts."""
+    import numpy as np
+    lengths = [len(t.split()) for t in texts if t and t.strip()]
+    if not lengths:
+        return None
+    return {
+        "avg_len": float(np.mean(lengths)),
+        "std_len": float(np.std(lengths)),
+        "max_len": int(np.max(lengths)),
+        "min_len": int(np.min(lengths)),
+        "num_docs": int(len(lengths)),
+        "unit": LENGTH_STATS_UNIT,
+        "source": LENGTH_STATS_SOURCE,
+    }
+
+
+def length_stats_from_docs_jsonl(docs_jsonl_path):
+    with open(docs_jsonl_path, "r", encoding="utf-8") as f:
+        return compute_length_stats(json.loads(line).get("text", "") for line in f if line.strip())
+
+
 def load_length_stats(length_stats_path):
     """
-    Loads length statistics from a JSON file for a given model path.
+    Loads length statistics (words per raw document) from 'length_stats.json'.
+
+    Files written before the "unit" field existed hold character counts of the preprocessed
+    texts; for those, the statistics are recomputed in memory from the dataset's docs.jsonl
+    (nothing is written; run scripts/update_length_stats.py to update the file).
 
     Args:
-        path (str): Path to the model directory containing 'length_stats.json'.
+        length_stats_path (str): Path to 'length_stats.json' (in <dataset>/processed/).
 
     Returns:
         dict: A dictionary containing document length statistics.
-    """   
+    """
     if not os.path.exists(length_stats_path):
         raise FileNotFoundError(f"'length_stats.json' not found at: {length_stats_path}")
-    
+
     with open(length_stats_path, "r") as f:
         length_stats = json.load(f)
-    
+
+    if length_stats.get("unit") != LENGTH_STATS_UNIT:
+        docs_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(length_stats_path))), "docs.jsonl")
+        if os.path.exists(docs_path):
+            print(f"[length_stats] {length_stats_path} is in the old format (characters of preprocessed "
+                  f"text); recomputing words per raw document from {docs_path}.")
+            length_stats = length_stats_from_docs_jsonl(docs_path) or length_stats
+
     return length_stats
 
 def get_yearly_counts_for_word(index, word):

@@ -5,7 +5,7 @@ from typing import List
 
 
 class ChatGemini(BaseChatModel):
-    def __init__(self, api_key: str, model: str = "gemini-pro", temperature: float = 0.7):
+    def __init__(self, api_key: str, model: str = "gemini-3.5-flash-lite", temperature: float = 0):
         self.model = model
         self.temperature = temperature
         self.api_key = api_key

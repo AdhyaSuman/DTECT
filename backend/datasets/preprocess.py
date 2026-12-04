@@ -145,38 +145,21 @@ class Preprocessor:
         return word_embeddings # Return as dense NumPy array
     
     
-    def _save_doc_length_stats(self, filepath: str, output_path: str):
-        doc_lengths = []
-        try:
-            with open(filepath, 'r', encoding='utf-8') as f:
-                for line in f:
-                    doc = line.strip()
-                    if doc:
-                        doc_lengths.append(len(doc))
-        except Exception as e:
-            print(f"Error processing '{filepath}': {e}")
+    def _save_doc_length_stats(self, texts, output_path: str):
+        """Save words-per-document statistics of the raw texts (what the LLM receives)."""
+        from backend.inference.doc_retriever import compute_length_stats
+        stats = compute_length_stats(texts)
+        if stats is None:
+            print("No documents found for length stats.")
             return
-
-        if not doc_lengths:
-            print(f"No documents found in '{filepath}'.")
-            return
-
-        stats = {
-            "avg_len": float(np.mean(doc_lengths)),
-            "std_len": float(np.std(doc_lengths)),
-            "max_len": int(np.max(doc_lengths)),
-            "min_len": int(np.min(doc_lengths)),
-            "num_docs": int(len(doc_lengths))
-        }
 
         with open(output_path, 'w', encoding='utf-8') as f:
             json.dump(stats, f, indent=4)
         print(f"Saved document length stats to: {output_path}")
-        
 
     def preprocess(self):
         print("Loading data and creating temporary files for OCTIS...")
-        _, raw_timestamps, _, temp_docs_path, temp_labels_path, temp_dir = \
+        raw_texts, raw_timestamps, _, temp_docs_path, temp_labels_path, temp_dir = \
             self._load_data_to_temp_files()
 
         print("Starting OCTIS pre-processing using file paths and specified parameters...")
@@ -313,7 +296,7 @@ class Preprocessor:
         
         # Save document length stats
         doc_stats_path = os.path.join(self.output_folder, "length_stats.json")
-        self._save_doc_length_stats(train_text_path, doc_stats_path)
+        self._save_doc_length_stats(raw_texts, doc_stats_path)
 
         # 3. train_bow.npz
         scipy.sparse.save_npz(os.path.join(self.output_folder, "train_bow.npz"), train_bow_matrix)

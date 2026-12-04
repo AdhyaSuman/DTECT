@@ -1,4 +1,5 @@
 from typing import Literal
+import math
 import tiktoken
 import anthropic
 from typing import List
@@ -76,29 +77,68 @@ def count_tokens(text: str, model_name: str, provider: Literal["OpenAI", "Anthro
         raise ValueError(f"Unsupported provider: {provider}")
 
 
-def get_token_limit_for_model(model_name, provider):
-    # Example values; update as needed for your providers
+# Context (input) limits. Anthropic and Gemini values are the limits reported by the
+# providers' list-models APIs (max_input_tokens / inputTokenLimit; scripts/test_llms.py,
+# 2026-12-04). OpenAI's models API reports no context window, so a conservative 128,000
+# is assumed for the GPT-6 models.
+MODEL_CONTEXT_LIMITS = {
+    "gpt-6-luna": 128000,
+    "gpt-6-sol": 128000,
+    "claude-haiku-5-5": 1000000,
+    "claude-sonnet-5-5": 1000000,
+    "gemini-3.5-flash-lite": 1048576,
+    "gemini-3.6-flash": 1048576,
+    "mistral-small": 32000,
+    "mistral-medium": 32000,
+}
+DEFAULT_CONTEXT_LIMIT = 8000
+
+# Input-token budgets for summarization prompts that are stricter than the context limit.
+# claude-haiku-5-5: stay below 100,000 input tokens (its price is higher above that);
+# 98,000 leaves headroom for token-count approximations.
+MODEL_INPUT_BUDGETS = {
+    "claude-haiku-5-5": 98000,
+}
+
+# Fallback when a provider token counter is unavailable: o200k_base counts, inflated for
+# non-OpenAI tokenizers (which typically need more tokens for the same text).
+FALLBACK_TOKENIZER = "o200k_base"
+FALLBACK_INFLATION = 1.25
+
+
+def get_token_limit_for_model(model_name, provider=None):
+    """Context limit of `model_name` (provider is accepted for backward compatibility)."""
+    return MODEL_CONTEXT_LIMITS.get(model_name or "", DEFAULT_CONTEXT_LIMIT)
+
+
+def get_input_token_budget(model_name, provider=None, margin_ratio: float = 0.1) -> int:
+    """Max input tokens for one summarization prompt: the context limit minus a margin,
+    capped by MODEL_INPUT_BUDGETS where a model has a stricter budget."""
+    budget = int(get_token_limit_for_model(model_name, provider) * (1 - margin_ratio))
+    return min(budget, MODEL_INPUT_BUDGETS.get(model_name or "", budget))
+
+
+def count_llm_input_tokens(text: str, llm=None, provider: str = None):
+    """Tokens of `text` sent as one user message.
+
+    Anthropic and Gemini: the provider's token-counting API via the LangChain client.
+    OpenAI: tiktoken o200k_base (the pinned langchain-openai cannot count these models).
+    Returns (n_tokens, method); on any counting error, falls back to an inflated estimate.
+    """
+    provider = (provider or "").lower()
+    if llm is not None:
+        try:
+            if provider == "anthropic":
+                from langchain_core.messages import HumanMessage
+                return llm.get_num_tokens_from_messages([HumanMessage(content=text)]), "anthropic_api"
+            if provider == "gemini":
+                return llm.get_num_tokens(text), "gemini_api"
+        except Exception:
+            pass
+    n = len(tiktoken.get_encoding(FALLBACK_TOKENIZER).encode(text))
     if provider == "openai":
-        if "gpt-4.1-nano" in model_name:
-            return 1047576  # Based on search results
-        elif "gpt-4o-mini" in model_name:
-            return 128000 # Based on search results
-    elif provider == "anthropic":
-        if "claude-3-opus" in model_name:
-            return 200000 # Based on search results
-        elif "claude-3-sonnet" in model_name:
-            return 200000 # Based on search results
-    elif provider == "gemini":
-        if "gemini-2.0-flash-lite" in model_name:
-            return 1048576 # Based on search results
-        elif "gemini-1.5-flash" in model_name:
-            return 1048576 # Based on search results
-    elif provider == "mistral":
-        if "mistral-small" in model_name:
-            return 32000 # Based on search results
-        elif "mistral-medium" in model_name:
-            return 32000 # Based on search results
-    return 8000  # default fallback
+        return n, "tiktoken"
+    return int(math.ceil(n * FALLBACK_INFLATION)), "tiktoken_inflated"
 
 
 def estimate_avg_tokens_per_doc(
@@ -161,7 +201,9 @@ def estimate_k_max_from_word_stats(
     model_name=None,
     provider=None
 ) -> int:
-    model_token_limit = get_token_limit_for_model(model_name, provider)
-    effective_limit = int(model_token_limit * (1 - margin_ratio))
-    est_tokens_per_doc = avg_words_per_doc * avg_tokens_per_word
-    return int(effective_limit // est_tokens_per_doc)
+    """Suggested number of documents per summary. `avg_words_per_doc` is the average number of
+    words of the raw documents (length_stats.json, unit "words"), i.e. the text sent to the LLM.
+    The summarizer enforces the budget exactly; this only sets the UI default."""
+    effective_limit = get_input_token_budget(model_name, provider, margin_ratio)
+    est_tokens_per_doc = max(float(avg_words_per_doc or 0) * avg_tokens_per_word, 1.0)
+    return max(1, int(effective_limit // est_tokens_per_doc))

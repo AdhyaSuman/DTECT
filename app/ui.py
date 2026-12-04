@@ -448,7 +448,9 @@ if st.button("📃 Summarize These Documents"):
                 selected_year,
                 st.session_state.collected_deduplicated_docs,
                 llm,
-                k=mmr_k
+                k=mmr_k,
+                model_name=model,
+                provider=provider,
             )
             st.session_state.summary = summary
             st.session_state.context_for_followup = "\n".join(
@@ -461,6 +463,11 @@ if st.button("📃 Summarize These Documents"):
                 {"role": "assistant", "content": st.session_state.summary}
             )
         st.success(f"✅ Summary generated from {len(mmr_docs)} MMR-selected documents.")
+        # MMR selects min(k, available) documents; fewer means the token budget cut the list
+        k_selected = min(mmr_k, len(st.session_state.collected_deduplicated_docs))
+        if len(mmr_docs) < k_selected:
+            st.info(f"Summary generated from {len(mmr_docs)} of {k_selected} documents "
+                    "to stay within the model's input limit.")
     else:
         st.warning("⚠️ No documents collected to summarize. Please inspect some documents first.")
 

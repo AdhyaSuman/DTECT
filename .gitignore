@@ -1,0 +1,15 @@
+# Secrets
+.env
+*.env
+*.key
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Generated results (incl. BERTopic embedding/UMAP caches)
+results/
+
+# Datasets: only data/Sample_data/ is tracked
+data/*
+!data/Sample_data/
